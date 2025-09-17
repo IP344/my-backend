@@ -49,32 +49,53 @@ app.post("/api/chat", async (req, res) => {
     const response = await fetch(`https://api-inference.huggingface.co/models/${HF_MODEL}`, {
       method: "POST",
       headers: {
-        "Authorization": `Bearer ${process.env.HF_API_KEY}`,
-        "Content-Type": "application/json"
+        Authorization: `Bearer ${process.env.HF_API_KEY}`,
+        "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        inputs: `${INSTRUCTION}\nUser: ${message}`
-      })
+        inputs: `${INSTRUCTION}\nUser: ${message}`,
+      }),
     });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      console.error("❌ HF API Error:", errText);
+      return res.status(500).json({ error: "Hugging Face API failed", details: errText });
+    }
 
     const hfData = await response.json();
 
-    // Hugging Face sometimes returns array of generated_text
     let output;
+
+    // Case 1: Array with generated_text
     if (Array.isArray(hfData) && hfData[0]?.generated_text) {
       try {
         output = JSON.parse(hfData[0].generated_text);
       } catch {
-        output = { raw: hfData[0].generated_text }; // fallback if JSON parse fails
+        output = { raw: hfData[0].generated_text };
       }
-    } else {
+    }
+    // Case 2: Direct JSON
+    else if (hfData.generated_text) {
+      try {
+        output = JSON.parse(hfData.generated_text);
+      } catch {
+        output = { raw: hfData.generated_text };
+      }
+    }
+    // Case 3: Error object from HF
+    else if (hfData.error) {
+      return res.status(500).json({ error: hfData.error });
+    }
+    // Case 4: Unexpected response
+    else {
       output = hfData;
     }
 
     return res.json({ provider: "huggingface", output });
   } catch (err) {
-    console.error(err);
-    return res.status(500).json({ error: "Something went wrong" });
+    console.error("❌ Server Error:", err);
+    return res.status(500).json({ error: "Something went wrong", details: err.message });
   }
 });
 
